@@ -1,21 +1,26 @@
 name: Gold Strategy scan
+# Continuous scanner: each run checks every minute for ~5h40m, then dispatches the next run.
+# The cron is only a safety net that restarts the chain if it ever stops.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       mode:
-        description: "fast | slow | hourly | all"
-        default: "all"
+        description: "loop (continuous) | once"
+        default: "loop"
 concurrency:
   group: scan
   cancel-in-progress: false
 permissions:
   contents: write
+  actions: write
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 355
+    env:
+      REPO_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,8 +29,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Restore state
-        run: |
-          git fetch origin state:state 2>/dev/null && git show state:state.json > state.json 2>/dev/null || echo '{}' > state.json
+        run: git fetch origin state:state 2>/dev/null && git show state:state.json > state.json 2>/dev/null || echo '{}' > state.json
       - name: Run engine
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
@@ -37,15 +41,10 @@ jobs:
           GS_MIN_SCORE: ${{ vars.GS_MIN_SCORE }}
           GS_TZ: ${{ vars.GS_TZ }}
           GS_MODE: ${{ github.event.inputs.mode }}
-        run: node scripts/gh-run.mjs
-      - name: Save state
         run: |
-          git config user.name "gold-strategy-bot"
-          git config user.email "bot@users.noreply.github.com"
-          cp state.json /tmp/state.json
-          git checkout --orphan state-tmp
-          git rm -rf --cached . >/dev/null
-          cp /tmp/state.json state.json
-          git add -f state.json
-          git commit -qm "state $(date -u +%FT%TZ)"
-          git push -qf origin state-tmp:state
+          if [ "$GS_MODE" = "once" ]; then GS_MODE=all node scripts/gh-run.mjs && sh scripts/save-state.sh; else node scripts/gh-loop.mjs; fi
+      - name: Start next run
+        if: ${{ !cancelled() && hashFiles('.loop-done') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run scan.yml -R ${{ github.repository }} -f mode=loop
