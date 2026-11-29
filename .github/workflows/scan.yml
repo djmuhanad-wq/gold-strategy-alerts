@@ -1,0 +1,51 @@
+name: Gold Strategy scan
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "fast | slow | hourly | all"
+        default: "all"
+concurrency:
+  group: scan
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - run: npm ci
+      - name: Restore state
+        run: |
+          git fetch origin state:state 2>/dev/null && git show state:state.json > state.json 2>/dev/null || echo '{}' > state.json
+      - name: Run engine
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          GS_SCAN: ${{ vars.GS_SCAN }}
+          GS_SMC_TF: ${{ vars.GS_SMC_TF }}
+          GS_EW_TF: ${{ vars.GS_EW_TF }}
+          GS_BO_TF: ${{ vars.GS_BO_TF }}
+          GS_MIN_SCORE: ${{ vars.GS_MIN_SCORE }}
+          GS_TZ: ${{ vars.GS_TZ }}
+          GS_MODE: ${{ github.event.inputs.mode }}
+        run: node scripts/gh-run.mjs
+      - name: Save state
+        run: |
+          git config user.name "gold-strategy-bot"
+          git config user.email "bot@users.noreply.github.com"
+          cp state.json /tmp/state.json
+          git checkout --orphan state-tmp
+          git rm -rf --cached . >/dev/null
+          cp /tmp/state.json state.json
+          git add -f state.json
+          git commit -qm "state $(date -u +%FT%TZ)"
+          git push -qf origin state-tmp:state

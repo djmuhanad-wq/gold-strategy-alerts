@@ -1,0 +1,13 @@
+{
+  "name": "gold-strategy-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "local": "node scripts/local-run.mjs",
+    "scan": "node scripts/gh-run.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.80"
+  }
+}
